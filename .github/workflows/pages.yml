@@ -20,13 +20,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # Upload and deploy live in separate jobs: in one job deploy-pages lists the run's artifacts a fraction of a second
+  # after the upload and can find none ("No artifacts named github-pages", actions/deploy-pages#451; every run on
+  # 2026-11-24), and re-running cannot recover that layout.
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      deploy: ${{ github.event_name != 'schedule' || steps.counter.outputs.changed == 'true' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -40,11 +42,19 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
       - if: github.event_name != 'schedule' || steps.counter.outputs.changed == 'true'
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - if: github.event_name != 'schedule' || steps.counter.outputs.changed == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
-      - if: github.event_name != 'schedule' || steps.counter.outputs.changed == 'true'
-        id: deployment
-        uses: actions/deploy-pages@v4
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
