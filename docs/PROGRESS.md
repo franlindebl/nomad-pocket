@@ -439,6 +439,33 @@ Build gotchas moved to `docs/DEVELOPMENT.md`.
 
 ## Log
 
+### 2026-12-07 — Country packages: Geofabrik's new folder layout, extracts with no ISO code
+
+- The monthly run of 2026-12-05 (47515723339) failed: 34 of 263 builds and the publish job, so neither catalog
+  changed (the app keeps November's packs and maps; the run's releases are orphans the next prune removes).
+- Most builds: `download.geofabrik.de` refused connections for hours (11:40–16:40 UTC); cm, bi and ng lost
+  the Protomaps extract mid-stream, fk a GHCR pull. Transient.
+- Real breakage 1: Geofabrik moved every extract into a folder of its own
+  (`south-america/guyana/guyana-latest.osm.pbf`, `.../guyana.poly`). The old URLs redirect, except the US Virgin
+  Islands' (404), which killed the publish job's polygon clip. All URLs are now built as `<path>/<last>/<last>…`
+  (`build-country.sh`, `build-country-map.sh`, `manifest.py`, `stitch-fixture.sh`); the 228 paths of `packs.json` and
+  `map-regions.json` checked against Geofabrik's index, and the clip run on the live routing catalog (237 packs).
+- Real breakage 2: Geofabrik added Heard and McDonald and Ashmore and Cartier with no `iso3166-1:alpha2`; the map
+  build's extract ranking read it with `[]` (KeyError, hm and atc). Now `.get`.
+- Other workflows are green (Official points' failures were manual runs of 2026-11-11/12; Pages' one of 2026-11-24
+  was fixed by 9ccb251).
+
+### 2026-11-17 — App Store: China mainland removed from availability
+
+- App Store Connect asked for China mainland compliance declarations (Security Assessment,
+  AI-generated or synthetic content), required by 31 January 2027 for apps on sale there.
+  The assistant generates AI content, so the honest answer is "Yes", and "Yes" requires the
+  passed assessment from the National Internet Security Management Service Platform, its
+  sealed report and a CAC model filing: not possible for a personal developer.
+- Removed China mainland under Pricing and Availability (175 → 174 territories); the
+  declarations are left unanswered, since they only gate China. Hong Kong, Macao and
+  Taiwan stay. `docs/RELEASE.md` records it.
+
 ### 2026-11-16 — 2.5.1 (34) for Google Play: the Android fixes and Android Auto
 
 Owner: "when the tests pass, release 2.5.1 and upload it to Play", with Android Auto in it, and the go-ahead to accept

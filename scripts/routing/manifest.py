@@ -223,7 +223,8 @@ def clip_polys(manifest_path, packs_json):
         if p["country"] not in polys:
             rings = []
             for g in src["geofabrik"] if isinstance(src["geofabrik"], list) else [src["geofabrik"]]:
-                url = f"https://download.geofabrik.de/{g}.poly"
+                # Each extract in a folder of its own since December 2026 (europe/spain/spain.poly).
+                url = f"https://download.geofabrik.de/{g}/{g.rsplit('/', 1)[-1]}.poly"
                 req = urllib.request.Request(url, headers={"User-Agent": "NomadPocket-routing/1.0 (+https://github.com/franlindebl/nomad-pocket)"})
                 rings += read_poly(urllib.request.urlopen(req, timeout=60).read().decode())
             polys[p["country"]] = rings

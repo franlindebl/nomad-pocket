@@ -56,6 +56,10 @@ fi
 #    its md5: start over a few minutes later (curl --retry skips both). "-latest" of a big
 #    extract redirects to a mirror, which may not hold it (Germany, all of run 40407657017):
 #    then the dated files of the last days, which Geofabrik serves itself.
+# Since December 2026 Geofabrik keeps each extract in a folder of its own
+# (south-america/guyana/guyana-latest.osm.pbf); packs.json keeps the extract's id path.
+# The old URLs redirect, but not all of them (the US Virgin Islands' answer 404).
+gf() { echo "https://download.geofabrik.de/$1/$(basename "$1")$2"; }
 DAYS="$(python3 -I -c 'import datetime as d; t = d.datetime.now(d.timezone.utc); print(*((t - d.timedelta(days=n)).strftime("%y%m%d") for n in range(3)))')"
 SRCS=()
 STAMP=""
@@ -64,7 +68,7 @@ for G in $GEOFABRIK; do
   fetched=0
   for attempt in 1 2 3 4; do
     for V in latest $DAYS; do
-      URL="https://download.geofabrik.de/${G}-$V.osm.pbf"
+      URL="$(gf "$G" "-$V.osm.pbf")"
       log "downloading $URL (attempt $attempt)"
       if curl -fsSL --retry 3 -A "$UA" -o "$F" "$URL" && EXPECTED="$(curl -fsSL --retry 3 -A "$UA" "$URL.md5" | cut -d' ' -f1)"; then
         ACTUAL="$( (md5sum "$F" 2>/dev/null || md5 -r "$F") | cut -d' ' -f1)"
@@ -201,7 +205,7 @@ crossings() {
   local polys=()
   if [[ "$REGION" != "$COUNTRY" ]]; then
     for G in $GEOFABRIK; do
-      curl -fsSL --retry 3 -A "$UA" -o "$WORK/src/$(basename "$G").poly" "https://download.geofabrik.de/$G.poly" || return 1
+      curl -fsSL --retry 3 -A "$UA" -o "$WORK/src/$(basename "$G").poly" "$(gf "$G" .poly)" || return 1
       polys+=("$WORK/src/$(basename "$G").poly")
     done
   fi

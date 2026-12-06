@@ -39,7 +39,7 @@ SOURCES = {
         "url": "https://data.hrsa.gov/data/download",
     },
 }
-# State → pack (Geofabrik's regions: download.geofabrik.de/north-america/<region>.poly; Alaska and Hawaii are packs
+# State → pack (Geofabrik's regions: download.geofabrik.de/north-america/<region>/<region>.poly; Alaska and Hawaii are packs
 # of their own, as are the territories).
 PACKS = {
     "us-west": "AZ CA CO ID MT NV NM OR UT WA WY",

@@ -86,7 +86,8 @@ if [[ -n "$GEOFABRIK" ]]; then
   POLYS=()
   IFS=, read -r -a EXTRACTS <<< "$GEOFABRIK"
   for i in "${!EXTRACTS[@]}"; do
-    fetch "$WORK/src/$ID.$i.poly" "https://download.geofabrik.de/${EXTRACTS[$i]}.poly"
+    # Geofabrik keeps each extract in a folder of its own (europe/spain/spain.poly) since December 2026.
+    fetch "$WORK/src/$ID.$i.poly" "https://download.geofabrik.de/${EXTRACTS[$i]}/$(basename "${EXTRACTS[$i]}").poly"
     POLYS+=("$WORK/src/$ID.$i.poly")
   done
   REGION_BBOX="$(python3 -I "$HERE/region-outline.py" "$NE" "$COUNTRY" "$WORK/src/$ID.geojson" "${POLYS[@]}")" || REGION_STATUS=$?
@@ -138,7 +139,8 @@ props = [f["properties"] for f in json.load(open(sys.argv[1]))["features"]]
 found = [p for p in props if iso in p.get("iso3166-1:alpha2", [])]
 # None under its code: one named after it, whatever its code says (the Pitcairn Islands come tagged MH).
 found = found or [p for p in props if {slug(p.get("name", "")), p["id"].rsplit("/", 1)[-1]} & names]
-rank = lambda p: (len(p["iso3166-1:alpha2"]), not {slug(p["name"]), p["id"].rsplit("/", 1)[-1]} & names)
+# Some extracts carry no code at all (Heard and McDonald, Ashmore and Cartier).
+rank = lambda p: (len(p.get("iso3166-1:alpha2", [])), not {slug(p.get("name", "")), p["id"].rsplit("/", 1)[-1]} & names)
 found.sort(key=rank)
 if len(found) > 1 and rank(found[0]) == rank(found[1]):
     print(f"[map {cid}] Geofabrik extracts tied: {', '.join(p['id'] for p in found if rank(p) == rank(found[0]))}", file=sys.stderr)
