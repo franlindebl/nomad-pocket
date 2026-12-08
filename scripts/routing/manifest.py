@@ -209,6 +209,21 @@ def cell_meets_poly(cell, rings):
     return False
 
 
+def fetch_poly(url):
+    """A Geofabrik .poly, or None when Geofabrik can't be reached. It refused the runners'
+    connections for hours on 2026-12-05 and 2026-12-07 (also this job's): a failed fetch
+    must not keep the whole catalog from being published."""
+    req = urllib.request.Request(url, headers={"User-Agent": "NomadPocket-routing/1.0 (+https://github.com/franlindebl/nomad-pocket)"})
+    for attempt in range(4):
+        try:
+            return read_poly(urllib.request.urlopen(req, timeout=60).read().decode())
+        except OSError as e:  # URLError and HTTPError are OSErrors
+            print(f"{url}: {e}", file=sys.stderr)
+            if attempt < 3:
+                time.sleep(60 * 2 ** attempt)
+    return None
+
+
 def clip_polys(manifest_path, packs_json):
     """Geofabrik extracts carry whole ways that leave them, ferry lines above all (Ireland's
     reach Bilbao): limit every pack's cells to its extract's polygon, so the app doesn't
@@ -216,6 +231,7 @@ def clip_polys(manifest_path, packs_json):
     manifest = json.load(open(manifest_path))
     countries = json.load(open(packs_json))["countries"]
     polys = {}
+    reachable = True
     for p in manifest["packs"]:
         src = countries.get(p["country"])
         if not src or not p.get("cells"):
@@ -224,11 +240,19 @@ def clip_polys(manifest_path, packs_json):
             rings = []
             for g in src["geofabrik"] if isinstance(src["geofabrik"], list) else [src["geofabrik"]]:
                 # Each extract in a folder of its own since December 2026 (europe/spain/spain.poly).
-                url = f"https://download.geofabrik.de/{g}/{g.rsplit('/', 1)[-1]}.poly"
-                req = urllib.request.Request(url, headers={"User-Agent": "NomadPocket-routing/1.0 (+https://github.com/franlindebl/nomad-pocket)"})
-                rings += read_poly(urllib.request.urlopen(req, timeout=60).read().decode())
+                part = fetch_poly(f"https://download.geofabrik.de/{g}/{g.rsplit('/', 1)[-1]}.poly") if reachable else None
+                if part is None:
+                    # Unclipped until the next run (carried packs keep last run's cells), and no
+                    # more tries: with Geofabrik down, each would wait out its retries.
+                    reachable = False
+                    rings = None
+                    break
+                rings += part
             polys[p["country"]] = rings
         rings = polys[p["country"]]
+        if rings is None:
+            print(f"{p['id']}: not clipped (no polygon)", file=sys.stderr)
+            continue
         kept = [c for c in p["cells"] if cell_meets_poly(c, rings)]
         if not kept:
             continue  # never empty a pack's coverage on a bad polygon

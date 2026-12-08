@@ -454,6 +454,11 @@ Build gotchas moved to `docs/DEVELOPMENT.md`.
   build's extract ranking read it with `[]` (KeyError, hm and atc). Now `.get`.
 - Other workflows are green (Official points' failures were manual runs of 2026-11-11/12; Pages' one of 2026-11-24
   was fixed by 9ccb251).
+- Full re-run 47782133824: 245/263 built and both catalogs published (16:37 UTC); the 18 failures were all Geofabrik
+  refusing connections again. Re-running them rebuilt 17 (Liberia failed again), but the publish job then failed
+  fetching the polygons (`Network is unreachable`), so those 17 never reached the catalogs. `manifest.py clip` now
+  retries a polygon (1, 2, 4 min) and, if Geofabrik stays unreachable, publishes the packs unclipped (carried ones keep
+  last run's cells) and stops trying; tested with the live catalog, up and with every fetch failing.
 
 ### 2026-11-17 — App Store: China mainland removed from availability
 
