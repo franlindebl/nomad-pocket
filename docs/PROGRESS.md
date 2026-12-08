@@ -459,6 +459,9 @@ Build gotchas moved to `docs/DEVELOPMENT.md`.
   fetching the polygons (`Network is unreachable`), so those 17 never reached the catalogs. `manifest.py clip` now
   retries a polygon (1, 2, 4 min) and, if Geofabrik stays unreachable, publishes the packs unclipped (carried ones keep
   last run's cells) and stops trying; tested with the live catalog, up and with every fetch failing.
+- Run 47951459446 for the 18 left (with that fix): 15 published first, Aruba, us-midwest and Liberia on the re-run of
+  their jobs (Geofabrik again). All 263 countries carry December's data (catalogs of 2026-12-08 02:37 UTC). If
+  Geofabrik keeps refusing the runners next month, give `build-country.sh` a longer back-off than its ~12 min.
 
 ### 2026-11-17 — App Store: China mainland removed from availability
 
