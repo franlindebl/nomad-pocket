@@ -7,7 +7,7 @@
 export type GgufModel = {
   id: string;
   name: string;
-  family: 'qwen' | 'gemma';
+  family: 'qwen' | 'gemma' | 'lfm3';
   /** Parameter count label, e.g. "0.8B". */
   params: string;
   quant: string;
@@ -22,8 +22,8 @@ export type GgufModel = {
   contextTokens: number;
   /**
    * Decides by itself when to search the library (tool calling, see engine.ts):
-   * `thinking` the model only calls tools with reasoning on (Qwen3.5), `direct` it
-   * calls them without (Gemma 4, which reasons ~350 tokens when allowed), null never.
+   * `thinking` the model chooses tools with reasoning enabled (Qwen3.5, LFM3), `direct`
+   * without (Gemma 4, which reasons ~350 tokens when allowed), null never.
    */
   tools: 'thinking' | 'direct' | null;
   license: string;
@@ -54,6 +54,24 @@ export const GGUF_MODELS: GgufModel[] = [
     licenseUrl: 'https://huggingface.co/Qwen/Qwen3.5-0.8B',
     blurbKey: 'tiny',
     rank: 1,
+  },
+  {
+    id: 'lfm3-1.7b-q4km',
+    name: 'LFM3-1.7B',
+    family: 'lfm3',
+    params: '1.7B',
+    quant: 'Q4_K_M',
+    url: 'https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LFM3-1.7B-Q4_K_M.gguf',
+    filename: 'LFM3-1.7B-Q4_K_M.gguf',
+    sizeBytes: 1_099_627_808,
+    sha256: '3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4',
+    minRamGB: 4,
+    contextTokens: 4096,
+    tools: 'thinking',
+    license: 'LFM Open License v1.0',
+    licenseUrl: 'https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LICENSE',
+    blurbKey: 'lfm3',
+    rank: 1.75,
   },
   {
     id: 'qwen3.5-2b-q4km',
@@ -155,7 +173,7 @@ export function modelFit(model: GgufModel, ram: number | null): Fit {
 
 /** Best model for the device: the largest that fits comfortably, preferring Qwen. */
 export function recommendModel(ram: number | null): GgufModel {
-  if (ram == null) return GGUF_MODELS[1];
+  if (ram == null) return getModel('qwen3.5-2b-q4km')!;
   const fits = GGUF_MODELS.filter((m) => m.family === 'qwen' && modelFit(m, ram) === 'good');
   return fits[fits.length - 1] ?? GGUF_MODELS[0];
 }

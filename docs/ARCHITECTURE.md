@@ -42,7 +42,7 @@ services; the privacy policy in `site/privacy.html` lists the same hosts).
 - i18n: `i18next` + `react-i18next`, one namespace per feature.
 - Icons: `lucide-react-native`; tab bar uses SF Symbols / Material Symbols.
 - Native deps: libkiwix 14.2.1 xcframework (iOS) / `org.kiwix:libkiwix:2.7.0` (Android),
-  MapLibre Native via `@maplibre/maplibre-react-native` 11.5, `llama.rn` 0.13.0-rc.8,
+  MapLibre Native via `@maplibre/maplibre-react-native` 11.5, `llama.rn` 0.13.1,
   FoundationModels (iOS 26+, weak-linked). Android has no system model: ML Kit GenAI (Gemini
   Nano) was removed on 2026-10-26 (proprietary, sends diagnostics to Google), and Firebase is kept
   out of the APK (`plugins/with-android-no-firebase.js`). The APK carries no Google Play services
@@ -1313,19 +1313,19 @@ started on the phone shows in the car and the other way round.
   | id | Size | Min RAM | Context |
   |---|---|---|---|
   | `qwen3.5-0.8b-q4km` | 533 MB | 3 GB | 4096 |
+  | `lfm3-1.7b-q4km` | 1.10 GB (1,099,627,808 bytes) | 4 GB | 4096 |
   | `qwen3.5-2b-q4km` | 1.28 GB | 4 GB | 4096 |
   | `qwen3.5-4b-q4km` | 2.74 GB | 7 GB | 6144 |
   | `gemma-4-e2b-q4km` | 3.11 GB | 8 GB | 6144 |
 
   `modelFit(model, ramGB)` and `recommendModel(ram)` (largest Qwen that fits). Items are
   `kind: 'model'`, id = model id; `useSettings.aiModelId` is a model id or `'system'`.
-  `rank` orders answer quality (Qwen3.5 0.8B 1, Apple FM 1.5, 2B 2, Gemma 4 E2B 3, Qwen3.5 4B 4; Apple FM scored 0.42 of 3 against Qwen 4B's 1.30
+  `rank` orders answer quality (Qwen3.5 0.8B 1, Apple FM 1.5, LFM3 1.7B 1.75, 2B 2, Gemma 4 E2B 3, Qwen3.5 4B 4; Apple FM scored 0.42 of 3 against Qwen 4B's 1.30
   on the crisis bench, `docs/ASSISTANT_QUALITY_PLAN.md`;
   `modelRank`/`bestModel`): an installed model becomes the active one when it beats the current
   choice (or nothing usable is selected); the user's pick in the models screen stays until then.
   Removing the active model (or finding its file gone at startup) falls back to the best one left. `tools`: how the model calls
-  search_library (`thinking` for Qwen3.5, which only calls tools with reasoning on;
-  `direct` for Gemma 4). Catalog GGUF files copied into `content/models` by hand (exact
+  search_library (`thinking` for Qwen3.5 and LFM3; `direct` for Gemma 4). Catalog GGUF files copied into `content/models` by hand (exact
   name and size) are registered at startup, which is also how E2E seeds a model.
 - `engine.ts`: one `Engine` interface over `SystemEngine` (~4k-token window) and
   `LlamaEngine` (llama.rn, chat template from the GGUF via `jinja`, thinking disabled,
