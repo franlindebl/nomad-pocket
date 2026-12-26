@@ -426,6 +426,7 @@ U. **UX redesign and country packages** (`docs/UX_SURVIVAL_PLAN.md`, `docs/COUNT
   photosynthesis?") when the router or the model takes them for small talk: the not-found guard only acts
   when an answer says it found nothing. The "Buscar en mi biblioteca" button covers it. Apple FM tends to
   open every answer with "¡Hola!" once the chat started with a greeting.
+- Small models can mix languages or mistranslate names when the question, sources and reply are in different languages.
 - Apple Intelligence fails on the iOS 26.5 simulator (works on iOS 27).
 - Map labels in Bengali, Tamil and other Indic scripts, Myanmar and Khmer are not drawn
   (MapLibre Native can't shape them); country bboxes skip far-flung territories.
@@ -438,6 +439,13 @@ U. **UX redesign and country packages** (`docs/UX_SURVIVAL_PLAN.md`, `docs/COUNT
 Build gotchas moved to `docs/DEVELOPMENT.md`.
 
 ## Log
+### 2026-12-26 — Assistant: reply language
+
+- Models → Reply language follows the question by default or remembers a fixed language. Downloaded models
+  offer DE, EN, ES, FR, IT, PT and RU. Apple Intelligence offers the supported subset. Switching back to a
+  compatible model restores the saved choice. Map and emergency cards keep their original text.
+- Checked on iOS with Apple Intelligence and downloaded models, including a Russian question answered
+  from English Wikipedia. Pending on Android: automatic and fixed replies, citations and health refusals.
 
 ### 2026-12-07 — Country packages: Geofabrik's new folder layout, extracts with no ISO code
 

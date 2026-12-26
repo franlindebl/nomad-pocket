@@ -17,7 +17,6 @@ import { usePrepare } from '@/features/prepare/store';
 
 import {
   archiveLanguage,
-  buildRagUserMessage,
   buildTitleCandidates,
   chunkText,
   mergeRanked,
@@ -40,8 +39,6 @@ export type RetrievalResult = {
   /** No ZIM archives installed at all. */
   noLibrary: boolean;
   sources: PackedSource[];
-  /** The final user turn to send to the model. */
-  userMessage: string;
   /** Passages were found but none fits the context budget (a very long question): not "nothing found". */
   overflow?: boolean;
 };
@@ -66,6 +63,12 @@ const keyOf = (itemId: string, path: string) => `${itemId}\u0000${path}`;
 
 export function libraryItemIds(): string[] {
   return listItems('zim').map((i) => i.id);
+}
+
+/** For a question outside the guide's languages, prefer English unless only Spanish archives are installed. */
+export function keywordLanguage(): Lang {
+  const langs = listItems('zim').map((item) => archiveLanguage(item.language));
+  return langs.includes('es') && !langs.includes('en') ? 'es' : 'en';
 }
 
 /** Whether there is anything to search: archives, the guide, or a family plan with something written in it. */
@@ -119,6 +122,8 @@ export type RetrieveOptions = {
   query?: string;
   /** English keywords for a Spanish question (the tool's `query_en`): searched in the English archives. */
   queryEn?: string;
+  /** Machine-translated search text is not reliable enough to select a vital protocol. */
+  translated?: boolean;
   itemIds?: string[];
 };
 
@@ -197,30 +202,34 @@ async function gather(itemIds: string[], plan: RetrievalPlan, extra: { key: stri
 }
 
 /** The guide's cards on the question, chunked and ranked like articles: their own list, so they lead the merge. */
-function guideRanked(plan: RetrievalPlan, lang: Lang): Gathered {
+function guideRanked(plan: RetrievalPlan, lang: Lang, translated = false): Gathered {
   const refs = new Map<string, SourceRef>();
   const chunks: Chunk[] = [];
   sourceCards(guideIndex(lang), plan.rankText).forEach((card, hitRank) => {
+    if (translated && card.vital) return;
     const key = keyOf(GUIDE_SOURCE, card.id);
     const { title, body } = card[lang];
     refs.set(key, { itemId: GUIDE_SOURCE, path: card.id, title });
     chunkText(body, CHUNK_SIZE, CHUNK_OVERLAP).forEach((text, index) => chunks.push({ sourceKey: key, title, text, index, hitRank, named: true }));
   });
-  return { ranked: chunks.length ? rankChunks(plan.rankText, chunks, 4) : [], refs };
+  const ranked = chunks.length ? rankChunks(plan.rankText, chunks, 4) : [];
+  // A translated question can pick up generic words ("city" → a city-wide blackout).
+  // Before putting a guide above an exact article, require the same overlap as for the library.
+  return { ranked: translated ? relevantChunks(plan.relevanceTexts, ranked) : ranked, refs };
 }
 
 export async function retrieve(question: string, lang: Lang, budgetChars: number, opts: RetrieveOptions = {}): Promise<RetrievalResult> {
   const itemIds = opts.itemIds ?? libraryItemIds();
   const plan = planPassages(usePrepare.getState(), lang);
   // No archives: the guide and the family plan are still searched.
-  if (!itemIds.length && !plan.length && !guideCards().length) return { noLibrary: true, sources: [], userMessage: buildRagUserMessage(question, [], lang) };
+  if (!itemIds.length && !plan.length && !guideCards().length) return { noLibrary: true, sources: [] };
 
   const history = opts.history ?? [];
   // A model's query in another language than the question ("purificación de agua" for an English
   // question, "meeting point" for a Spanish one) finds nothing in that library: planRetrieval
   // keeps the question's own words whenever the query isn't positively in its language.
   const own = planRetrieval(question, history, lang, opts.query);
-  const guide = guideRanked(own, lang);
+  const guide = guideRanked(own, lang, opts.translated);
   // With an English query for a Spanish question, English archives are searched and ranked with it
   // instead of Spanish words they never contain; the rest take the question's words, as before.
   const queryEn = lang === 'es' ? opts.queryEn?.trim() : undefined;
@@ -242,6 +251,5 @@ export async function retrieve(question: string, lang: Lang, budgetChars: number
   const ranked = mergeRanked(groups.flatMap((g) => (g ? [g.ranked] : [])));
   const { sources } = packContext(ranked, (k) => refs.get(k), budgetChars, 3);
   // Found, but nothing fits the budget (a very long question): don't claim the library has nothing.
-  if (!sources.length && ranked.length) return { noLibrary: false, sources, userMessage: question, overflow: true };
-  return { noLibrary: false, sources, userMessage: buildRagUserMessage(question, sources, lang) };
+  return { noLibrary: false, sources, overflow: !sources.length && ranked.length > 0 };
 }

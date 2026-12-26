@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+import type { ReplyPreference } from '@/features/assistant/reply-language';
 import { deviceLanguage, setLanguage, type AppLanguage } from '@/i18n';
 import { kvStorage } from '@/lib/kv';
 import type { UnitsPreference } from '@/lib/units';
@@ -18,6 +19,7 @@ type SettingsState = {
   onboarded: boolean;
   /** Selected local AI model id (catalog id), or 'system' for the OS model. */
   aiModelId: string | null;
+  aiReplyLanguage: ReplyPreference;
   /** The user's country (regions.json id), chosen in onboarding: its map, emergency number. */
   country: string | null;
   /** Units for distances, speeds and water: 'auto' follows the country above (lib/units.ts). */
@@ -36,6 +38,7 @@ type SettingsState = {
   setReaderPaper: (v: boolean) => void;
   setOnboarded: (v: boolean) => void;
   setAiModelId: (id: string | null) => void;
+  setAiReplyLanguage: (language: ReplyPreference) => void;
   setCountry: (id: string | null) => void;
   setUnits: (units: UnitsPreference) => void;
   setMapPoints: (v: boolean) => void;
@@ -54,6 +57,7 @@ export const useSettings = create<SettingsState>()(
       readerPaper: false,
       onboarded: false,
       aiModelId: null,
+      aiReplyLanguage: 'auto',
       country: null,
       units: 'auto',
       mapPoints: true,
@@ -70,6 +74,7 @@ export const useSettings = create<SettingsState>()(
       setReaderPaper: (readerPaper) => set({ readerPaper }),
       setOnboarded: (onboarded) => set({ onboarded }),
       setAiModelId: (aiModelId) => set({ aiModelId }),
+      setAiReplyLanguage: (aiReplyLanguage) => set({ aiReplyLanguage }),
       setCountry: (country) => set({ country }),
       setUnits: (units) => set({ units }),
       setMapPoints: (mapPoints) => set({ mapPoints }),
@@ -93,6 +98,7 @@ export const useSettings = create<SettingsState>()(
         readerPaper,
         onboarded,
         aiModelId,
+        aiReplyLanguage,
         country,
         units,
         mapPoints,
@@ -107,6 +113,7 @@ export const useSettings = create<SettingsState>()(
         readerPaper,
         onboarded,
         aiModelId,
+        aiReplyLanguage,
         country,
         units,
         mapPoints,

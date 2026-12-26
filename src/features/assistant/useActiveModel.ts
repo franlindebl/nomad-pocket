@@ -4,7 +4,15 @@ import { useItems } from '@/features/content/items';
 import { useSettings } from '@/stores/settings';
 
 import { getModel, SYSTEM_MODEL_ID } from './models';
+import { replyOptions } from './reply-language';
 import { useSystemModel } from './system';
+
+export function useReplyOptions() {
+  const preference = useSettings((s) => s.aiReplyLanguage);
+  const id = useSettings((s) => s.aiModelId);
+  const languages = useSystemModel((s) => s.info?.languages);
+  return { preference, ...replyOptions(preference, id, languages) };
+}
 
 export type ActiveModel = {
   id: string | null;
