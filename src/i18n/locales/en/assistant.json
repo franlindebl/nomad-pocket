@@ -128,7 +128,8 @@
       "tiny": "Fastest and smallest. Good for simple questions and summaries.",
       "balanced": "The best balance of speed and quality for most phones.",
       "smart": "Smarter, more careful answers. Needs a recent phone.",
-      "multilingual": "Google's model with excellent Spanish and 140+ languages."
+      "multilingual": "Google's model with excellent Spanish and 140+ languages.",
+      "lfm3": "Compact model from Liquid AI. Answers questions and searches your offline library."
     },
     "systemProvider": {
       "apple": "Apple Intelligence"

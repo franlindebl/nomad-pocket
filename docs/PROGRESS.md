@@ -37,7 +37,7 @@ can pick up without re-deriving anything.
 | Maps turn-by-turn (voice, background location; plan phase 3) | built on branch `carplay` (2026-10-31): spoken prompts (iOS + Android, offline system voices), guidance with the screen locked (iOS background location, Android foreground service); iOS sim E2E map-14/17 pass; Android emulator: tour 4/4, foreground service checked by hand (starts with Iniciar, survives Home, ends with Finalizar); not yet heard on a real phone |
 | CarPlay navigation (`docs/CARPLAY_PLAN.md`) | built on branch `carplay` (2026-10-31): map, destinations (search, saved, Emergencias cerca), trip preview, turn-by-turn session; **tested on the CarPlay simulator screen** (Xcode 26.5's Simulator + iOS 26.5 + shim, `scripts/carplay/carplay-sim.sh`), every flow in the plan's "Testing" list works; **on since 2.2.0 (42)** (entitlement granted 2026-11-04); a real car is pending |
 | Android Auto navigation (`docs/ANDROID_AUTO_PLAN.md`) | built 2026-11-05 (phases 1–4), checked end to end on the Automotive emulator; **on in the store build since 2.5.1 (34)**, in Play review since 2026-11-16; a real car is pending |
-| Assistant (Apple Intelligence / 4 GGUF models, RAG with citations, conversational: the model decides when to search; the most capable installed model is the default; on-device dictation; reads the PDFs inside archives (document index) and the family plan; copy and regenerate an answer) | done — iOS sim (Apple FM + llama.cpp), Android emulator (llama.cpp, before the conversational change). Android: no system model (ML Kit removed 2026-10-26), downloadable models only |
+| Assistant (Apple Intelligence / 5 GGUF models, RAG with citations, conversational: the model decides when to search; the most capable installed model is the default; on-device dictation; reads the PDFs inside archives (document index) and the family plan; copy and regenerate an answer) | done — iOS sim (Apple FM + llama.cpp), Android emulator (llama.cpp, before the conversational change). Android: no system model (ML Kit removed 2026-10-26), downloadable models only |
 | Store (listing, screenshots, privacy site, in-app disclaimers) | iOS: live (2.5.0 in review since 2026-11-12). Android: **2.5.0 (33) live on Google Play since 2026-11-15**, 2.5.1 (34) in review since 2026-11-16 (`docs/ANDROID_PLAY.md`); no health features on Android (personal account) |
 | Content updates (`docs/CONTENT_UPDATES_PLAN.md`): weekly Kiwix check of installed archives, countries' newer builds, `/updates` sheet, "Actualizar todo" that keeps the old copy until the new one is in, delete-first only on purpose, Home card for urgent ones | done 2026-10-31 — iOS sim + Android emulator E2E (`upd-01`, `upd-02`, `android-06`), delete-first by hand; TestFlight build 27 |
 | Preparedness (family plan, emergency kit with expiry reminders, printable PDF, offline guides) | done — iOS sim + Android emulator (E2E) |
@@ -81,6 +81,7 @@ can pick up without re-deriving anything.
 6. **Android Auto on a real car** (or the Desktop Head Unit with a phone): only the Automotive emulator so far.
 7. **Play's suggestions for 33/34** (optional): APIs it calls deprecated for edge-to-edge, and R8 optimisation.
 8. **Owner**: the dedicated Gmail for the public contact email (`docs/ANDROID_PLAY.md`, open items).
+9. **LFM3 1.7B on Android**: verify `lfm3-1.7b-q4km` loads and answers with tools on Android.
 
 Roughly by value. Items A, U and 0 are in progress; 3, 4 and 7 are partly done (see each); the rest are not
 started. (Preparedness was added
@@ -438,6 +439,10 @@ U. **UX redesign and country packages** (`docs/UX_SURVIVAL_PLAN.md`, `docs/COUNT
 Build gotchas moved to `docs/DEVELOPMENT.md`.
 
 ## Log
+
+### 2026-12-26 — Assistant: LFM3 1.7B in the catalog
+
+- Catalog: `lfm3-1.7b-q4km` (LiquidAI LFM3-1.7B-Q4_K_M) via `llama.rn` 0.13.1; five models total, LFM3 second by download size. Verified on iOS, including offline Wikipedia and opening a source; Android native check pending.
 
 ### 2026-12-07 — Country packages: Geofabrik's new folder layout, extracts with no ISO code
 

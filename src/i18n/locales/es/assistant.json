@@ -128,7 +128,8 @@
       "tiny": "El más rápido y ligero. Bien para preguntas sencillas y resúmenes.",
       "balanced": "El mejor equilibrio entre velocidad y calidad para la mayoría de móviles.",
       "smart": "Respuestas más listas y cuidadas. Necesita un móvil reciente.",
-      "multilingual": "El modelo de Google, con un español excelente y más de 140 idiomas."
+      "multilingual": "El modelo de Google, con un español excelente y más de 140 idiomas.",
+      "lfm3": "Modelo compacto de Liquid AI. Responde preguntas y busca en tu biblioteca sin conexión."
     },
     "systemProvider": {
       "apple": "Apple Intelligence"

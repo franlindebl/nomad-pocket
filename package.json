@@ -40,7 +40,7 @@
     "expo-web-browser": "~58.0.6",
     "fflate": "^0.8.3",
     "i18next": "^26.5.7",
-    "llama.rn": "0.13.0-rc.8",
+    "llama.rn": "0.13.1",
     "lucide-react-native": "^1.61.0",
     "react": "19.3.0",
     "react-i18next": "^17.1.5",

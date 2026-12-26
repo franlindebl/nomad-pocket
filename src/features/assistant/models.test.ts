@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { bestModel, GGUF_MODELS, modelFit, modelRank, ramGB, recommendModel, SYSTEM_MODEL_ID } from './models.ts';
+import { bestModel, GGUF_MODELS, getModel, modelFit, modelRank, ramGB, recommendModel, SYSTEM_MODEL_ID } from './models.ts';
 
 test('catalog entries are consistent', () => {
   const ids = new Set<string>();
@@ -14,6 +14,16 @@ test('catalog entries are consistent', () => {
     assert.match(m.url, /\/resolve\/[0-9a-f]{40}\//, `${m.id} must be pinned to a commit`);
     assert.ok(m.sizeBytes > 100e6);
   }
+  for (let i = 1; i < GGUF_MODELS.length; i++) assert.ok(GGUF_MODELS[i - 1].sizeBytes <= GGUF_MODELS[i].sizeBytes, 'models ordered by size');
+});
+
+test('LFM3 1.7B is a thinking model ranked between system and Qwen3.5 2B', () => {
+  const lfm = getModel('lfm3-1.7b-q4km')!;
+  assert.equal(lfm.family, 'lfm3');
+  assert.equal(lfm.tools, 'thinking');
+  assert.equal(modelFit(lfm, 4), 'tight');
+  assert.equal(bestModel([SYSTEM_MODEL_ID, 'lfm3-1.7b-q4km']), 'lfm3-1.7b-q4km');
+  assert.equal(bestModel(['lfm3-1.7b-q4km', 'qwen3.5-2b-q4km']), 'qwen3.5-2b-q4km');
 });
 
 test('ramGB rounds the OS reading to half gigabytes', () => {
