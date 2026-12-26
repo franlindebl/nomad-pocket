@@ -105,6 +105,20 @@
     "earlier": "Earlier",
     "answering": "Answering…"
   },
+  "replyLanguage": {
+    "title": "Reply language",
+    "auto": "Automatic",
+    "autoHint": "Match the language of your question.",
+    "note": "Only AI replies change. Maps and emergency cards keep their own language.",
+    "unavailable": "Saved for compatible models: {{language}}.",
+    "de": "Deutsch",
+    "en": "English",
+    "es": "Español",
+    "fr": "Français",
+    "it": "Italiano",
+    "pt": "Português",
+    "ru": "Русский"
+  },
   "models": {
     "title": "Models",
     "device": "Your device",

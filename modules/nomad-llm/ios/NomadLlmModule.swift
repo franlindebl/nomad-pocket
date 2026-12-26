@@ -87,7 +87,8 @@ public final class NomadLlmModule: Module {
     if #available(iOS 26.0, *) {
       switch SystemLanguageModel.default.availability {
       case .available:
-        return ["status": "available", "provider": "apple"]
+        let languages = SystemLanguageModel.default.supportedLanguages.compactMap { $0.languageCode?.identifier }
+        return ["status": "available", "provider": "apple", "languages": languages]
       case .unavailable(let reason):
         switch reason {
         case .deviceNotEligible:

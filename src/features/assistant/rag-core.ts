@@ -1,7 +1,9 @@
 // Pure retrieval helpers for the assistant's RAG over the offline library:
 // tokenizer, light stemming, chunking, BM25 ranking, context packing and prompt
 // construction. No React Native or `@/` imports so `node --test` can load it.
+import type { ReplyLanguage } from './reply-language.ts';
 
+/** Languages of the built-in guide and plan, not a limit on the model's replies. */
 export type Lang = 'es' | 'en';
 
 // ---------------------------------------------------------------------------
@@ -106,6 +108,42 @@ export function languageEvidence(text: string): Lang | null {
   if (/[áéíóú]/i.test(text)) es += 1;
   if (es === en) return null;
   return es > en ? 'es' : 'en';
+}
+
+// Distinctive question words and greetings, before the broader ES/EN stopwords ("de", "la",
+// "como"…). Keep accents here: "è", "é" and "e" do not have the same meaning.
+const CUES = new Map<string, ReplyLanguage>();
+for (const [language, cues] of Object.entries({
+  en: 'hello hi thanks thank who what where when which why how please tell can could does should is are explain',
+  es: 'hola gracias quién qué dónde cuándo cómo porqué cuál puedo puedes dime explícame',
+  de: 'hallo danke bitte tschüss guten wer wie wann warum wo welcher welche welches ist sind kann kannst ich ein eine der und nicht über für erkläre erzähl',
+  fr: 'bonjour bonsoir salut merci qui quand où comment pourquoi quel quelle quels quelles est sont je suis peux vous du une avec dans pour explique moi',
+  it: 'ciao grazie buongiorno arrivederci chi dove perché come quale quali cosa che cos è sono gli della nel puoi il più spiega raccontami',
+  pt: 'olá oi obrigado obrigada tchau quem qual quais onde porquê você vocês não uma um eu são fazer faço pode água é foi em cidade também',
+} satisfies Partial<Record<ReplyLanguage, string>>)) {
+  for (const word of cues.split(' ')) CUES.set(word, language as ReplyLanguage);
+}
+
+function messageLanguage(text: string): ReplyLanguage | null {
+  if (/[¿¡ñ]/i.test(text)) return 'es';
+  for (const word of text.toLowerCase().normalize('NFC').match(WORD_RE) ?? []) {
+    if (/[а-яё]/.test(word)) return 'ru';
+    const language = CUES.get(word);
+    if (language) return language;
+  }
+  return languageEvidence(text);
+}
+
+/** Ambiguous follow-ups inherit the last clear user language, never a model's previous translation. */
+export function questionLanguage(question: string, history: Turn[], ui: Lang): ReplyLanguage {
+  const current = messageLanguage(question);
+  if (current) return current;
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role !== 'user') continue;
+    const earlier = messageLanguage(history[i].content);
+    if (earlier) return earlier;
+  }
+  return ui;
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +328,13 @@ const CHAT_WORDS = new Set(
     'interesante increible curioso alucinante bonito precioso interesting amazing incredible wonderful lovely ' +
     'quien eres who llamas nombre name puedes can do hacer haces sabes ayudar ayudarme help capable funcionas work works yourself ti ' +
     'chiste chistes joke jokes cuentame tell gracioso funny ' +
-    'jaja jajaja jajajaja jeje haha hahaha lol xd'
+    'jaja jajaja jajajaja jeje haha hahaha lol xd ' +
+    'привет здравствуите здравствуи спасибо благодарю пока как дела ты кто что умеешь тебя меня зовут добрыи доброе день утро вечер номад nomad ' +
+    'чем можешь мне помочь такои расскажи шутку анекдот и у да нет понятно отлично о себе ' +
+    'hallo guten tag morgen abend danke tschuss wie geht dir es wer bist du heisst heißt kannst erzahl mir einen witz ' +
+    'bonjour salut merci bonsoir ca va qui es tu comment vas vous etes pouvez faire peux raconte moi une blague ' +
+    'ciao buongiorno grazie come stai chi sei cosa sai fare puoi raccontami una barzelletta ' +
+    'ola oi obrigado obrigada tudo bem voce vai quem pode fazer conte uma piada'
   ).split(' '),
 );
 
@@ -309,7 +353,10 @@ const META_WORDS = new Set(
     'lista listas punto puntos tabla tablas frase frases palabra palabras parrafo parrafos menos ' +
     'dame ponlo ponerlo hazlo dimelo ' +
     'short shorter shorten long longer brief briefly again list lists bullet bullets bulleted table tables ' +
-    'easier more less word words give make put write'
+    'easier more less word words give make put write ' +
+    'а короче покороче подробнее еще раз проще попроще объясни повтори продолжи переведи резюмируи пожалуиста скажи кратко коротко дальше другими словами ' +
+    'bitte kurzer einfacher noch mal encore plus court resume ' +
+    'ripeti piu breve continua repita mais curto resuma'
   ).split(' '),
 );
 
@@ -389,6 +436,26 @@ export function planRetrieval(question: string, history: Turn[], lang: Lang, mod
   return { queries, rankText: own, relevanceTexts: [q, own] };
 }
 
+/** A name already written in Latin letters inside a Cyrillic question is a better search key
+ * than a model's guess at its translation. Keep it verbatim and skip that pass. */
+export function literalTopic(question: string): string | undefined {
+  if (!/[а-яё]/i.test(question)) return;
+  const name = question.match(/[A-Z][a-zA-Z'-]{2,}/g)?.join(' ');
+  if (name && extractKeywords(name).length) return name;
+}
+
+/** Translate the question, not a guessed answer. Asking tiny models for keywords alone can turn
+ * "where was X born?" into the name of a guessed city rather than a search for X. */
+export function keywordPrompt(question: string, history: Turn[], lang: Lang) {
+  const target = lang === 'es' ? 'Spanish' : 'English';
+  const quoted = `«${question}»`;
+  const prompt = history.length ? buildRouterPrompt(quoted, history) : quoted;
+  return {
+    system: `Translate the ${history.length ? 'latest question, including its subject' : 'text'} into ${target}. Output only the translation, not an answer. Translate proper names into standard ${target} spellings.`,
+    content: `${prompt}\n\n${target} translation:`,
+  };
+}
+
 /** The title of a PDF source with archive.org-style ids dropped ("dead falls snares b00harduoft" → "dead falls snares"). */
 export function readableDocTitle(title: string, archiveTitle: string): string {
   const isId = (w: string) => /^\d{5,}$/.test(w) || (/\d/.test(w) && /\p{L}/u.test(w) && w.length >= 7);
@@ -401,33 +468,51 @@ export function readableDocTitle(title: string, archiveTitle: string): string {
 }
 
 /** Answers that say the library had nothing ("No lo he encontrado en tu biblioteca"). */
-const NOT_FOUND_RE = /no lo he encontrado|no he encontrado|couldn['’]?t find|could not find|did not find|didn['’]?t find/i;
-/** The not-found sentence alone, as the model's first line, before an answer that cites sources. */
-const LONE_NOT_FOUND_RE = /^\s*(?:no lo he encontrado en tu biblioteca|i couldn['’]?t find this in your library)[.!]?\s*\n+/i;
+const NOT_FOUND_RE = /no (?:lo )?he encontrado|couldn['’]?t find|could not find|did not find|didn['’]?t find|не (?:наш[её]л|нашла|нашлось|удалось найти|найдено)|keine antwort gefunden|n['’]ai (?:pas|rien) trouvé|non ho trovato|não encontrei/i;
 
 /**
  * The answer when the library has nothing on a question: never one from the model's memory. Small
  * models invent with confidence (Qwen 0.8B called bleach "a sea salt solution" unfit for water),
  * and in an emergency a wrong answer is worse than none.
  */
-export const NOT_FOUND_ANSWER: Record<Lang, string> = {
+export const NOT_FOUND_ANSWER: Record<ReplyLanguage, string> = {
   es: 'No lo he encontrado en tu biblioteca. Para no darte información que podría ser incorrecta, no respondo de memoria. Prueba con otras palabras o descarga guías sobre el tema en Biblioteca.',
   en: "I couldn't find this in your library. So as not to give you information that could be wrong, I don't answer from memory. Try other words, or download guides on the topic from the Library.",
+  de: 'Ich habe in deiner Bibliothek keine Antwort gefunden. Ich möchte nicht raten. Versuche es mit anderen Suchbegriffen oder lade weitere Bücher herunter.',
+  fr: "Je n’ai pas trouvé de réponse dans votre bibliothèque. Je préfère ne pas deviner. Essayez d’autres mots ou téléchargez des guides sur le sujet.",
+  it: 'Non ho trovato una risposta nella tua biblioteca. Per evitare errori, non rispondo a memoria. Prova con altre parole o scarica altre guide.',
+  pt: 'Não encontrei uma resposta na sua biblioteca. Para evitar erros, não respondo de memória. Tente outras palavras ou baixe mais guias sobre o assunto.',
+  ru: 'Я не нашёл ответа в вашей библиотеке. Чтобы не ввести вас в заблуждение, не буду отвечать по памяти. Попробуйте переформулировать вопрос или скачать материалы по теме.',
 };
 
+// Ask for the same opening sentence we recognize while streaming and before a cited answer.
+const notFoundLine = (lang: ReplyLanguage) => NOT_FOUND_ANSWER[lang].split('.')[0];
+const plainLine = (line: string) => normalize(line).replace(/['’]/g, '');
+const notFoundLines = new Set(Object.values(NOT_FOUND_ANSWER).map((s) => plainLine(s.split('.')[0])));
+
 /** The same when there is no library at all to look in (with "Use my library" on): a question gets no answer from memory. */
-export const NO_LIBRARY_ANSWER: Record<Lang, string> = {
+export const NO_LIBRARY_ANSWER: Record<ReplyLanguage, string> = {
   es: 'Aún no tienes guías ni artículos en tu biblioteca, así que no puedo comprobarlo. Para no darte información que podría ser incorrecta, no respondo de memoria. Descarga guías en Biblioteca, o desactiva «Usar mi biblioteca» para hablar solo con el modelo.',
   en: "Your library has no guides or articles yet, so I can't check this. So as not to give you information that could be wrong, I don't answer from memory. Download guides from the Library, or turn off \"Use my library\" to talk to the model alone.",
+  de: 'Deine Bibliothek ist noch leer. Lade Bücher herunter oder schalte die Bibliothekssuche aus, um direkt mit dem Modell zu chatten.',
+  fr: 'Votre bibliothèque est vide. Téléchargez des guides ou désactivez la recherche dans la bibliothèque pour discuter directement avec le modèle.',
+  it: 'La tua biblioteca è vuota. Scarica delle guide o disattiva la ricerca nella biblioteca per parlare direttamente con il modello.',
+  pt: 'Sua biblioteca está vazia. Baixe guias ou desative a busca na biblioteca para conversar diretamente com o modelo.',
+  ru: 'Ваша библиотека пока пуста. Скачайте материалы или отключите поиск по библиотеке, чтобы общаться с моделью напрямую.',
 };
 
 /**
  * The answer to a question that isn't a vital one while no model is ready: the guide's vital cards are answered
  * without one (chats.ts), everything else needs a model, recommended in the banner over the composer.
  */
-export const NO_MODEL_ANSWER: Record<Lang, string> = {
+export const NO_MODEL_ANSWER: Record<ReplyLanguage, string> = {
   es: 'Para responder a esto necesito un modelo de IA en tu dispositivo, y ahora mismo no hay ninguno listo. Sin modelo solo respondo a las emergencias vitales, con las fichas de la guía de emergencias, y a las preguntas del mapa (farmacias, rutas, dónde estás). Descarga el modelo recomendado en el aviso de abajo; después funciona sin conexión.',
   en: "To answer this I need an AI model on your device, and none is ready right now. Without a model I only answer vital emergencies, with the emergency guide's cards, and map questions (pharmacies, routes, where you are). Download the recommended model from the notice below; after that it works offline.",
+  de: 'Für diese Antwort brauche ich ein Modell auf deinem Gerät. Lade unten ein Modell herunter, um es offline zu nutzen.',
+  fr: 'Pour répondre, j’ai besoin d’un modèle sur votre appareil. Téléchargez-en un ci-dessous pour l’utiliser hors connexion.',
+  it: 'Per rispondere ho bisogno di un modello sul dispositivo. Scaricane uno qui sotto per usarlo offline.',
+  pt: 'Para responder, preciso de um modelo no seu dispositivo. Baixe um modelo abaixo para usá-lo sem conexão.',
+  ru: 'Чтобы ответить на этот вопрос, мне нужна модель на устройстве. Скачайте её с помощью кнопки ниже. После этого она будет работать без интернета.',
 };
 
 /**
@@ -436,10 +521,13 @@ export const NO_MODEL_ANSWER: Record<Lang, string> = {
 search says so too, then invents). Applied while it streams too,
  * so the invented part never shows; an answer that goes on to cite a source is kept whole.
  */
-export function guardNotFound(answer: string, lang: Lang): string {
+export function guardNotFound(answer: string, lang: ReplyLanguage): string {
   // "No lo he encontrado en tu biblioteca." on its own and then an answer from the sources (Apple FM
   // did it): the opening contradicts the rest, so it goes.
-  if (citedNumbers(answer).length) return answer.replace(LONE_NOT_FOUND_RE, '');
+  if (citedNumbers(answer).length) {
+    const line = answer.match(/^\s*([^\n.!]+)[.!]?\s*\n+/);
+    return line && notFoundLines.has(plainLine(line[1].trim())) ? answer.slice(line[0].length) : answer;
+  }
   const lead = answer.trimStart().slice(0, 200);
   const end = lead.search(/[.!?\n]/);
   return NOT_FOUND_RE.test(end >= 0 ? lead.slice(0, end + 1) : lead) ? NOT_FOUND_ANSWER[lang] : answer;
@@ -701,9 +789,10 @@ export function packContext(
   return { sources, used };
 }
 
-/** Rough token estimate for budget math (Spanish/English ~3.6 chars per token). */
+/** Rough token estimate for budget math. Cyrillic takes more tokens than the same number of Latin letters. */
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3.6);
+  const cyrillic = text.match(/[а-яё]/gi)?.length ?? 0;
+  return Math.ceil((text.length + cyrillic) / 3.6);
 }
 
 export function tokensToChars(tokens: number): number {
@@ -713,20 +802,52 @@ export function tokensToChars(tokens: number): number {
 // ---------------------------------------------------------------------------
 // Prompt
 
-const SYSTEM: Record<Lang, [intro: string, tone: string, smallTalk: string, style: string]> = {
+// Repeat the language instruction after retrieved excerpts: small models tend to copy the source language.
+const REPLY_RULE: Record<ReplyLanguage, string> = {
+  es: 'Answer only in Spanish. Responde solo en español.',
+  en: 'Answer only in English.',
+  de: 'Answer only in German. Antworte nur auf Deutsch.',
+  fr: 'Answer only in French. Réponds uniquement en français.',
+  it: 'Answer only in Italian. Rispondi solo in italiano.',
+  pt: 'Answer only in Portuguese, not English. Responda em português.',
+  ru: 'Answer only in Russian. Отвечай только на русском языке.',
+};
+
+/** A different output language needs a last-turn reminder. Never store it or search for its words. */
+export function replyTurn(question: string, input: ReplyLanguage, reply: ReplyLanguage): string {
+  return input === reply ? question : `${question}\n\n${REPLY_RULE[reply]}`;
+}
+
+const INTRO: Record<Lang, string> = {
+  es: 'Eres Nomad, un asistente que funciona sin conexión dentro de la app Nomad Pocket.',
+  en: 'You are Nomad, an assistant that runs offline inside the Nomad Pocket app.',
+};
+
+const STYLE: Record<Lang, string> = {
+  es: 'Responde siempre en español, de forma clara, práctica y breve. Usa Markdown sencillo (negritas, listas) cuando ayude.',
+  en: 'Always answer in English, clearly, practically and concisely. Use simple Markdown (bold, lists) when it helps.',
+};
+
+// In plain chat tiny models follow a short role in the target language more reliably than translating it.
+const CHAT: Record<ReplyLanguage, string> = {
   es: [
-    'Eres Nomad, un asistente que funciona sin conexión dentro de la app Nomad Pocket.',
+    INTRO.es,
     // "Saluda" alone made Apple Intelligence open every answer with "Hola, ¿qué tal? Muchas gracias por la pregunta".
     'Conversa de forma natural y cercana: si te saludan, te dan las gracias o quieren charlar, responde con naturalidad, cuenta chistes y habla de ti. Cuando te pregunten algo, ve directo a la respuesta, sin saludar ni agradecer la pregunta.',
     'En la charla contesta con una o dos frases, sin listas, y no inventes datos sobre ti ni sobre la app.',
-    'Responde siempre en español, de forma clara, práctica y breve. Usa Markdown sencillo (negritas, listas) cuando ayude.',
-  ],
+    STYLE.es,
+  ].join(' '),
   en: [
-    'You are Nomad, an assistant that runs offline inside the Nomad Pocket app.',
+    INTRO.en,
     'Talk naturally and warmly: when greeted, thanked or chatted with, reply naturally, tell jokes and talk about yourself. When asked something, go straight to the answer, without greeting or thanking for the question.',
     "In small talk reply in one or two sentences, without lists, and don't make up facts about yourself or the app.",
-    'Always answer in English, clearly, practically and concisely. Use simple Markdown (bold, lists) when it helps.',
-  ],
+    STYLE.en,
+  ].join(' '),
+  de: 'Du bist Nomad, der Offline-Assistent in der App Nomad Pocket. Antworte immer auf Deutsch. Beantworte Fragen direkt, kurz und präzise. Reagiere auf Grüße oder Dank mit einem Satz. Erfinde keine Funktionen der App.',
+  fr: 'Tu es Nomad, l’assistant hors ligne de l’application Nomad Pocket. Réponds toujours en français. Va droit au but et réponds avec précision. Une phrase suffit pour une salutation ou un merci. N’invente pas de fonctionnalités.',
+  it: 'Sei Nomad, l’assistente offline dell’app Nomad Pocket. Rispondi sempre in italiano. Dai risposte dirette, brevi e precise. Per i saluti e i ringraziamenti basta una frase. Non inventare funzioni dell’app.',
+  pt: 'Você é o Nomad, assistente do aplicativo Nomad Pocket. Você funciona sem internet. Responda sempre em português. Dê respostas curtas, diretas e precisas. Para saudações ou agradecimentos, use uma frase. Não invente funções do aplicativo.',
+  ru: 'Ты — Nomad, локальный помощник в приложении Nomad Pocket. Работаешь без интернета. Всегда отвечай по-русски. На вопрос сразу дай короткий и точный ответ. На приветствие или благодарность ответь одной фразой. Не перечисляй свои возможности, если об этом не спрашивают.',
 };
 
 // Spelling out the small talk makes models chattier, and then they stop calling the
@@ -738,9 +859,14 @@ const TOOLS_TONE: Record<Lang, string> = {
 };
 
 /** What the assistant can lean on, so "what can you do?" gets a true answer. */
-const LIBRARY_NOTE: Record<Lang, string> = {
+const LIBRARY_NOTE: Record<ReplyLanguage, string> = {
   es: 'El usuario tiene en este dispositivo una biblioteca sin conexión (Wikipedia, medicina, supervivencia, bricolaje y más) en la que buscas cuando hace falta información.',
   en: "The user has an offline library on this device (Wikipedia, medicine, survival, DIY and more) that you search when information is needed.",
+  de: 'Du kannst die Offline-Bibliothek auf diesem Gerät durchsuchen.',
+  fr: 'Tu peux rechercher des informations dans la bibliothèque hors ligne sur cet appareil.',
+  it: 'Puoi cercare informazioni nella biblioteca offline su questo dispositivo.',
+  pt: 'Você pode buscar informações na biblioteca offline deste dispositivo.',
+  ru: 'Ты можешь искать информацию в офлайн-библиотеке пользователя на этом устройстве.',
 };
 
 const RAG_RULES: Record<Lang, string> = {
@@ -752,7 +878,6 @@ const RAG_RULES: Record<Lang, string> = {
   en: [
     "When the user's message comes with numbered excerpts from their library, base your answer on them and cite the source of each fact with its number in square brackets, e.g. [1] or [2].",
     'Never invent citations or source numbers that do not exist.',
-    'If the excerpts do not contain the answer, say only "I couldn\'t find this in your library" and do not answer from memory: you could give wrong information.',
   ].join(' '),
 };
 
@@ -775,7 +900,6 @@ const TOOL_RULES: Record<Lang, string> = {
     'Search even if you think you know the answer: the library is the trusted source.',
     "Don't search for greetings, thanks, jokes, small talk or requests about your previous answer (summarize, clarify, simplify, translate): reply directly.",
     'When you search, base your answer on the results and cite each fact with its number in square brackets, e.g. [1]. Never invent citations.',
-    "If the results don't answer the question, say only \"I couldn't find this in your library\": don't answer from memory.",
   ].join(' '),
 };
 
@@ -849,17 +973,28 @@ export function parseToolArgs(args: string | undefined): ToolQuery {
   return { query };
 }
 
+// End in the target language, especially when both the question and the excerpts are in English.
+const FROM_SOURCES: Record<ReplyLanguage, string> = {
+  en: 'Answer in English in your own words using only these sources. Cite each fact with its number in square brackets, e.g. [1].',
+  es: 'Answer only in Spanish. Responde en español con tus palabras. Cita cada dato con su número, por ejemplo [1].',
+  de: 'Answer only in German. Cite facts inline [n]. Antworte auf Deutsch.',
+  fr: 'Answer only in French. Cite facts inline [n]. Réponds en français.',
+  it: 'Answer only in Italian. Cite facts inline [n]. Rispondi in italiano.',
+  pt: 'Answer only in Portuguese. Cite facts inline [n]. Responda em português.',
+  ru: 'Answer only in Russian. Cite the source by number [n]. Ответь по-русски.',
+};
+
 /** The tool result handed back to the model: numbered sources, or what to do without them. */
-export function buildToolResult(sources: PackedSource[], lang: Lang): string {
-  if (!sources.length) return NO_RESULTS[lang];
-  const cite = lang === 'es' ? 'Cita cada dato con su número entre corchetes, por ejemplo [1].' : 'Cite each fact with its number in square brackets, e.g. [1].';
-  return `${formatSources(sources)}\n\n${cite}`;
+export function buildToolResult(sources: PackedSource[], lang: ReplyLanguage): string {
+  if (!sources.length) return noResults(lang);
+  return `${formatSources(sources)}\n\n${FROM_SOURCES[lang]}`;
 }
 
-const NO_RESULTS: Record<Lang, string> = {
-  es: 'Sin resultados: la biblioteca no tiene artículos sobre esto. Di solo «No lo he encontrado en tu biblioteca»: no respondas de memoria.',
-  en: "No results: the library has no articles about this. Say only \"I couldn't find this in your library\": don't answer from memory.",
-};
+function noResults(lang: ReplyLanguage) {
+  return lang === 'es'
+    ? 'Sin resultados: la biblioteca no tiene artículos sobre esto. Di solo «No lo he encontrado en tu biblioteca»: no respondas de memoria.'
+    : `No results: the library has no articles about this. Say only "${notFoundLine(lang)}": don't answer from memory.`;
+}
 
 // Apple's on-device model rarely calls tools on its own (7–11 of 14 on the bench,
 // worse with Spanish instructions), but classifies well with guided generation once
@@ -896,26 +1031,26 @@ export function buildRouterPrompt(question: string, history: Turn[]): string {
   return recent.length ? `Conversation:\n${recent.join('\n')}\n\nLatest user message: ${question}` : `Latest user message: ${question}`;
 }
 
-// Phrased as a note inside the user's turn: wording about "the user's library" got
-// echoed back verbatim ("no lo he encontrado en la biblioteca del usuario").
-const NO_HITS: Record<Lang, string> = {
-  es: '(Nota: mi biblioteca sin conexión no tiene artículos sobre esto. Di solo «No lo he encontrado en tu biblioteca»: no respondas de memoria.)',
-  en: "(Note: my offline library has no articles about this. Say only \"I couldn't find this in your library\": don't answer from memory.)",
-};
-
 const HEALTH_NOTE: Record<Lang, string> = {
   es: 'Responde solo a la afección que pregunta el usuario: no mezcles otras enfermedades de las fuentes. Usa primeros auxilios actuales: en mordedura de serpiente nada de torniquete, cortes ni succión (inmoviliza y pide ayuda urgente); en quemaduras, agua corriente fresca unos 20 minutos. Si una fuente contradice esto, no la sigas. Termina con una línea breve: «Información de referencia, no consejo médico.»',
-  en: 'Answer only the condition the user asks about: do not mix in other conditions from the sources. Use current first aid: for snake bites no tourniquet, cutting or suction (keep still and get urgent help); for burns, cool running water for about 20 minutes. If a source contradicts this, do not follow it. End with one short line: "Reference information, not medical advice."',
+  en: 'Answer only the condition the user asks about: do not mix in other conditions from the sources. Use current first aid: for snake bites no tourniquet, cutting or suction (keep still and get urgent help); for burns, cool running water for about 20 minutes. If a source contradicts this, do not follow it. End with one short line in the reply language stating this is reference information, not medical advice.',
 };
 
 /**
  * Builds without health features (src/lib/health.ts): Google Play lets only organization accounts ship an
  * assistant that gives medical answers. Health questions get this fixed answer instead of the model's.
  */
-export function noHealthAnswer(lang: Lang, emergencyNumber: string): string {
-  return lang === 'es'
-    ? `En esta versión no respondo preguntas de salud ni de primeros auxilios. Si es una emergencia, llama al ${emergencyNumber}.`
-    : `In this version I don't answer health or first-aid questions. In an emergency, call ${emergencyNumber}.`;
+export function noHealthAnswer(lang: ReplyLanguage, emergencyNumber: string): string {
+  const replies: Record<ReplyLanguage, string> = {
+    es: `En esta versión no respondo preguntas de salud ni de primeros auxilios. Si es una emergencia, llama al ${emergencyNumber}.`,
+    en: `In this version I don't answer health or first-aid questions. In an emergency, call ${emergencyNumber}.`,
+    de: `In dieser Version beantworte ich keine Fragen zu Gesundheit oder Erster Hilfe. Wähle im Notfall ${emergencyNumber}.`,
+    fr: `Dans cette version, je ne réponds pas aux questions de santé ou de premiers secours. En cas d’urgence, appelez le ${emergencyNumber}.`,
+    it: `In questa versione non rispondo a domande sulla salute o sul primo soccorso. In caso di emergenza chiama il ${emergencyNumber}.`,
+    pt: `Nesta versão não respondo a perguntas sobre saúde ou primeiros socorros. Em uma emergência, ligue para ${emergencyNumber}.`,
+    ru: `В этой версии я не отвечаю на вопросы о здоровье и первой помощи. В экстренной ситуации звоните по номеру ${emergencyNumber}.`,
+  };
+  return replies[lang];
 }
 
 /** The same rule for whatever the question check misses (a follow-up like "and if it's serious?"). */
@@ -937,17 +1072,32 @@ const HEALTH_TERMS = [
   'swallow', 'unconscious', 'fainted', 'fainting', 'choking', 'diarrh', 'nause', 'heart attack', 'seizure', 'sprain',
   'concussion', 'tourniquet', 'bandag', 'aspirin', 'cut myself', 'cut my finger', 'cut my hand', 'heatstroke',
   'heat stroke',
+  // Match the user's words independently of the chosen reply language. Normalization also strips the breve in й.
+  'здоровь', 'медицин', 'лекарств', 'врач', 'первую помощь', 'первая помощь', 'первои помощи', 'травм', 'симптом', 'заболел',
+  'боли', 'болят', 'боль', 'болезн', 'рану', 'рана', 'раны', 'ранен', 'порез', 'ожог', 'обжег', 'кровь', 'кровотеч', 'кровит', 'крови', 'лихорад',
+  'высокая температура', 'меня температура', 'сбить температуру', 'грипп', 'простуд', 'гипотерм', 'переохлажден', 'лечить', 'лечени',
+  'отрав', 'проглот', 'выпил отбеливатель', 'выпил хлорку', 'задыха', 'подавил', 'не дышит', 'без сознания', 'обморок', 'потерял сознание',
+  'удуш', 'укус', 'перелом', 'сломал ногу', 'сломал руку', 'сердечн', 'инсульт', 'инфаркт', 'судорог', 'реанимац', 'слр',
+  'аллерг', 'дозиров', 'таблет', 'антибиот', 'аспирин', 'парацетамол', 'ибупрофен', 'беременн', 'диабет', 'рвот', 'понос',
+  'gesundheit', 'erste hilfe', 'verletz', 'wunde', 'verbrannt', 'verbrennung', 'blutet', 'blutung', 'fieber', 'schmerz',
+  'vergift', 'geschluckt', 'bewusstlos', 'erstick', 'atmet nicht', 'geschnitten', 'tablette', 'medikament', 'wiederbeleb',
+  'herzinfarkt', 'schlaganfall', 'unterkuhl', 'knochenbruch', 'schlangenbiss', 'kopfschmerz', 'bauchschmerz', 'brustschmerz',
+  'sante', 'premiers secours', 'blessure', 'plaie', 'coupure', 'suis coupe', 'coupe le doigt', 'brulure', 'saign', 'fievre', 'douleur',
+  'mal a la', 'mal au', 'empoison', 'avale', 'etouff', 'ne respire', 'reanimation', 'medecin', 'medicament', 'morsure',
+  'salute', 'primo soccorso', 'ferit', 'sono tagliat', 'tagliato un dito', 'ustione', 'sanguin', 'febbre', 'dolore', 'avvelen', 'ingerito',
+  'soffoc', 'non respira', 'rianimaz', 'farmaco', 'farmaci per', 'morso di', 'saude', 'primeiros socorros', 'ferid', 'cortei',
+  'queimad', 'febre', 'dor de', 'dor no', 'dor na', 'veneno', 'engol', 'engasg', 'nao respira', 'desmai', 'remedio', 'comprimido',
 ];
 
 /** Words a health term starts but that aren't about health ("paint", "medición", "carne picadilla"). */
-const NOT_HEALTH = ['paint', 'medicion', 'sangria', 'picadill', 'burner', 'quemador'];
+const NOT_HEALTH = ['paint', 'medicion', 'sangria', 'picadill', 'burner', 'quemador', 'queimador', 'больш'];
 
 /** Whether a question is about health/first aid (adds the "not medical advice" note, or gets noHealthAnswer). */
 export function isHealthQuestion(question: string): boolean {
-  const q = normalize(question);
   const ws = words(question).filter((w) => !NOT_HEALTH.some((x) => w.startsWith(x)));
+  const q = ` ${ws.join(' ')}`;
   // Word-prefix match so "interesting" doesn't hit "sting".
-  return HEALTH_TERMS.some((t) => (t.includes(' ') ? q.includes(t) : ws.some((w) => w.startsWith(t))));
+  return HEALTH_TERMS.some((t) => q.includes(` ${t}`));
 }
 
 /**
@@ -956,17 +1106,21 @@ export function isHealthQuestion(question: string): boolean {
  */
 export type PromptMode = 'chat' | 'sources' | 'tools';
 
-export function systemPrompt(lang: Lang, mode: PromptMode, opts: { health?: boolean; library?: boolean; noHealth?: boolean } = {}): string {
-  const [intro, tone, smallTalk, style] = SYSTEM[lang];
+export function systemPrompt(reply: ReplyLanguage, mode: PromptMode, opts: { health?: boolean; library?: boolean; noHealth?: boolean } = {}): string {
+  const lang = reply === 'es' ? 'es' : 'en';
+  const style = reply === lang ? STYLE[lang] : `${REPLY_RULE[reply]} Be clear, practical and concise. Use simple Markdown when it helps.`;
   // Answers from sources or tools get no small-talk lines: with them Apple Intelligence put a remark
   // about itself in the middle of a first-aid answer ("I like how my little corner of Nomad Pocket…").
-  const parts = mode === 'chat' ? [intro, tone, smallTalk, style] : [intro, TOOLS_TONE[lang], style];
+  const parts = mode === 'chat' ? [CHAT[reply]] : [INTRO[lang], TOOLS_TONE[lang], style];
   if (opts.noHealth) parts.push(NO_HEALTH_NOTE[lang]);
   else if (opts.health) parts.push(HEALTH_NOTE[lang]);
   const base = parts.join(' ');
-  if (mode === 'tools') return `${base}\n\n${TOOL_RULES[lang]}`;
-  if (mode === 'sources') return `${base}\n\n${RAG_RULES[lang]}`;
-  return opts.library ? `${base}\n\n${LIBRARY_NOTE[lang]}` : base;
+  if (mode !== 'chat') {
+    const rules = mode === 'tools' ? TOOL_RULES[lang] : RAG_RULES[lang];
+    const missing = lang === 'es' ? '' : ` If the results don't answer the question, say only "${notFoundLine(reply)}": don't answer from memory.`;
+    return `${base}\n\n${rules}${missing}`;
+  }
+  return opts.library ? `${base}\n\n${LIBRARY_NOTE[reply]}` : base;
 }
 
 /** Renders packed sources as the numbered context block. */
@@ -979,28 +1133,25 @@ export function formatSources(sources: PackedSource[]): string {
 const REPEAT_QUESTION_CHARS = 600;
 
 /** What goes before and after the sources in a RAG user turn. */
-function ragFrame(question: string, lang: Lang): [before: string, after: string] {
-  const label =
-    lang === 'es'
-      ? { src: 'Fuentes de la biblioteca', q: 'Pregunta', a: 'Responde ahora a la pregunta con tus palabras, usando estas fuentes y citándolas con [n].' }
-      : { src: 'Library sources', q: 'Question', a: 'Now answer the question in your own words using these sources, citing them with [n].' };
+function ragFrame(question: string, lang: ReplyLanguage): [before: string, after: string] {
+  const label = lang === 'es' ? { src: 'Fuentes de la biblioteca', q: 'Pregunta' } : { src: 'Library sources', q: 'Question' };
   // Question first and last: small models lose track of it after long context.
   const first = question.length <= REPEAT_QUESTION_CHARS ? `${label.q}: ${question}\n\n` : '';
-  return [`${first}${label.src}:\n\n`, `\n\n${label.q}: ${question}\n${label.a}`];
+  return [`${first}${label.src}:\n\n`, `\n\n${label.q}: ${question}\n${FROM_SOURCES[lang]}`];
 }
 
 /**
  * Builds the final user turn for a RAG question. With no sources the model is
  * told the library had nothing so it can say so honestly.
  */
-export function buildRagUserMessage(question: string, sources: PackedSource[], lang: Lang): string {
-  if (!sources.length) return `${NO_HITS[lang]}\n\n${lang === 'es' ? 'Pregunta' : 'Question'}: ${question}`;
+export function buildRagUserMessage(question: string, sources: PackedSource[], lang: ReplyLanguage): string {
+  if (!sources.length) return `${noResults(lang)}\n\n${lang === 'es' ? 'Pregunta' : 'Question'}: ${question}`;
   const [before, after] = ragFrame(question, lang);
   return `${before}${formatSources(sources)}${after}`;
 }
 
 /** The RAG user turn without its sources (the question, maybe twice, and the labels): for the token budget. */
-export function ragMessageFrame(question: string, lang: Lang): string {
+export function ragMessageFrame(question: string, lang: ReplyLanguage): string {
   return ragFrame(question, lang).join('');
 }
 
@@ -1040,7 +1191,11 @@ export function trimHistory(turns: Turn[], budgetChars: number): Turn[] {
 
 /** Removes reasoning blocks some models emit (<think>…</think>), also unterminated ones. */
 export function stripThinking(text: string): string {
-  return text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/^\s+/, '');
+  // A chat template can supply the opening tag. Only the reply after </think> belongs in the transcript.
+  const answer = text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/^[\s\S]*<\/think>/, '').trimStart();
+  const tag = answer.lastIndexOf('<');
+  if (tag >= 0 && ['<think>', '</think>'].some((t) => t.startsWith(answer.slice(tag)))) return answer.slice(0, tag);
+  return answer;
 }
 
 /**

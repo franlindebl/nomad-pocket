@@ -211,7 +211,7 @@ without a full `VACUUM`): they are reused by later imports but not returned to t
 
 **Key-value store** (`src/db/kv.ts`, same API and file format as `expo-sqlite/kv-store`; moved
 with copy-compare-rename-delete): keys `settings` (zustand persist: `language`,
-`contentLanguages`, `theme`, `wifiOnly`, `readerTextScale`, `onboarded`, `aiModelId`,
+`contentLanguages`, `theme`, `wifiOnly`, `readerTextScale`, `onboarded`, `aiModelId`, `aiReplyLanguage`,
 `country`), `prepare` (zustand persist, version 1: the whole emergency plan and kit, see
 Preparedness), `assistant` (`chats.ts`: persists `useLibrary`), `maps.viewport`,
 `maps.routingManifest` and `maps.countryManifest` (cached catalogs), `maps.detailIndex` (centre
@@ -1298,7 +1298,7 @@ started on the phone shows in the car and the other way round.
 ### Assistant (`modules/nomad-llm`, `src/features/assistant`, `src/app/(tabs)/assistant`)
 - `modules/nomad-llm`: `getSystemModelStatus()` → `{ status: available | notEnabled |
   deviceNotEligible | modelNotReady | unsupportedOS | unsupported,
-  provider: 'apple' | null }`, `generate(requestId, { prompt, system?,
+  provider: 'apple' | null, languages?: string[] }`, `generate(requestId, { prompt, system?,
   temperature?, maxTokens? }, onDelta)` (events `onDelta {requestId, delta, reset?}` /
   `onDone` / `onError`), `cancel(id)`, `route(prompt,
   instructions)` → `{ search, query }` (iOS: guided generation with a `@Generable`
@@ -1337,11 +1337,17 @@ started on the phone shows in the car and the other way round.
   released on background and after 4 idle minutes. Release is terminal (a `released` flag:
   `load`/`generate` return stopped afterwards), and the AppState background hook also ends the
   answer in progress (`chats.cancelAnswer`).
+- Reply language (`reply-language.ts`): `aiReplyLanguage` is `auto` (follow the question, then recent
+  user messages, then the UI) or a fixed `de`, `en`, `es`, `fr`, `it`, `pt` or `ru`. Apple Intelligence
+  limits the list to the languages it reports. Unsupported choices temporarily use `auto` without
+  changing the preference. This setting does not change the app, map cards or emergency protocols.
 - Chat or search (`chats.ts` `answer()`, rules in `rag-core.ts`): library off or empty →
   plain chat. Otherwise `guessIntent` (small talk, thanks, "who are you", and requests
   about the previous answer such as "resúmelo" → chat) runs first on every engine; then
-  the model decides when it can (`tools` / `router`, which also writes the query), and
-  an engine that can't searches every question. The "Buscar en mi biblioteca" button
+  for English and Spanish, the model decides when it can (`tools` / `router`, which also writes the query).
+  Other languages use a literal topic or an on-device translation for search only (English, or Spanish
+  if the library has Spanish but not English). The original question stays in the conversation.
+  Translated queries cannot select a vital protocol. The "Buscar en mi biblioteca" button
   forces a search (`searchLibraryFor`). The prompts were tuned on llama.cpp and Apple FM
   with a chat/search bench; the numbers are in the comments next to them.
 - RAG (`rag-core.ts` pure + tested, `rag.ts`): question (or the model's query; `planRetrieval`: a

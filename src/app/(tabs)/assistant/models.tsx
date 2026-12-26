@@ -1,14 +1,16 @@
 import * as Device from 'expo-device';
-import { ArrowDown, Check, Cpu, Pause, Play, ShieldCheck, MessageSquareText, Star, Trash2, X } from 'lucide-react-native';
+import { router } from 'expo-router';
+import { ArrowDown, Check, Cpu, Languages, Pause, Play, ShieldCheck, MessageSquareText, Star, Trash2, X } from 'lucide-react-native';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Platform, StyleSheet, View } from 'react-native';
 
-import { Badge, Button, Card, IconBadge, IconButton, ProgressBar, Row, Screen, SectionHeader, Text } from '@/components/ui';
+import { Badge, Button, Card, IconBadge, IconButton, ListGroup, ListRow, ProgressBar, Row, Screen, SectionHeader, Text } from '@/components/ui';
 import { GGUF_MODELS, modelFit, ramGB, recommendModel, SYSTEM_MODEL_ID, type GgufModel } from '@/features/assistant/models';
 import { downloadModel } from '@/features/assistant/register';
 import { showDownloadError } from '@/features/assistant/ui/ModelBanner';
 import { HAS_SYSTEM_MODEL, useSystemModel } from '@/features/assistant/system';
+import { useReplyOptions } from '@/features/assistant/useActiveModel';
 import { removeItem, useItems } from '@/features/content/items';
 import { cancelDownload, pauseDownload, resumeDownload, useDownload } from '@/features/downloads/manager';
 import { formatPercent } from '@/features/assistant/format';
@@ -29,7 +31,10 @@ export default function ModelsScreen() {
 
   return (
     <Screen>
-      <DeviceCard ram={ram} />
+      <ListGroup>
+        <DeviceCard ram={ram} />
+        <ReplyLanguageRow />
+      </ListGroup>
 
       {HAS_SYSTEM_MODEL ? (
         <>
@@ -62,7 +67,7 @@ function DeviceCard({ ram }: { ram: number | null }) {
   const { t } = useTranslation('assistant');
   const name = Device.modelName ?? Device.deviceName ?? Platform.OS;
   return (
-    <Card style={styles.device}>
+    <View style={styles.device}>
       <IconBadge icon={Cpu} hue="neutral" size={44} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text variant="overline" color="textSecondary">
@@ -75,7 +80,26 @@ function DeviceCard({ ram }: { ram: number | null }) {
           {ram ? t('models.deviceRam', { ram }) : t('models.deviceRamUnknown')} · {t('models.free', { size: formatBytes(freeBytes()) })}
         </Text>
       </View>
-    </Card>
+    </View>
+  );
+}
+
+function ReplyLanguageRow() {
+  const { t } = useTranslation('assistant');
+  const { colors } = useTheme();
+  const { preference, selected } = useReplyOptions();
+  return (
+    <ListRow
+      testID="assistant-reply-language"
+      leading={<Languages size={20} color={colors.textSecondary} />}
+      title={t('replyLanguage.title')}
+      titleLines={2}
+      subtitle={preference !== selected ? t('replyLanguage.unavailable', { language: t(`replyLanguage.${preference}`) }) : undefined}
+      subtitleLines={4}
+      trailing={<Text color="accent">{t(`replyLanguage.${selected}`)}</Text>}
+      chevron
+      onPress={() => router.push('/assistant/reply-language')}
+    />
   );
 }
 
@@ -201,7 +225,7 @@ function ModelCard({ model, ram, recommended }: { model: GgufModel; ram: number 
 }
 
 const styles = StyleSheet.create({
-  device: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
+  device: { flexDirection: 'row', alignItems: 'center', gap: space.lg, padding: space.lg },
   lead: { marginBottom: space.md, paddingHorizontal: space.xs },
   action: { alignSelf: 'flex-start' },
   privacy: { marginTop: space.xxl, paddingHorizontal: space.xs },

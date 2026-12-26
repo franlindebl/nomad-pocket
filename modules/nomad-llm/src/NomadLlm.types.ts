@@ -13,6 +13,8 @@ export type SystemModelInfo = {
   status: SystemModelStatus;
   /** 'apple' (Foundation Models), null if unsupported. */
   provider: 'apple' | null;
+  /** Base language codes reported by the available model, not the phone's UI languages. */
+  languages?: string[];
   /** Free-form diagnostic (error message, raw status code...). */
   detail?: string | null;
 };

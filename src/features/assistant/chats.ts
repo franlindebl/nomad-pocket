@@ -4,7 +4,6 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { db, parseJson } from '@/db';
-import i18n from '@/i18n';
 import { guideIndex } from '@/features/guide/guide';
 import { GUIDE_SOURCE, cardAnswer, vitalCard } from '@/features/guide/guide-core';
 import { emergencyNumber } from '@/features/maps/emergency';
@@ -19,32 +18,37 @@ import { EngineUnavailableError, stopGeneration, withEngine, type SearchTool } f
 import { errorFor } from './errors';
 import { aboutHereQuestion, mapCardSpeech, mapCardText, placeChips, previousOf, runMapIntent, withChoice, type MapCard } from './map-answer';
 import { intentFromModel, MAP_ROUTER_RULES, MAP_TOOL_NAME, MAP_TOOL_RULE, mapToolSpec, parseMapIntent, parseMapToolArgs, type MapModelArgs } from './map-intent-core';
-import { hasLibrary, retrieve } from './rag';
+import { hasLibrary, keywordLanguage, retrieve } from './rag';
 import {
+  buildRagUserMessage,
   buildRouterPrompt,
   buildToolResult,
-  detectLanguage,
   estimateTokens,
   guardNotFound,
   guessIntent,
   isHealthQuestion,
+  keywordPrompt,
   languageEvidence,
+  literalTopic,
   parseToolArgs,
+  questionLanguage,
   SEARCH_TOOL_NAME,
   NO_LIBRARY_ANSWER,
   NO_MODEL_ANSWER,
   noHealthAnswer,
   NOT_FOUND_ANSWER,
   ragMessageFrame,
+  replyTurn,
   ROUTER_INSTRUCTIONS,
   searchToolSpec,
   sourcesToShow,
   systemPrompt,
   tokensToChars,
   trimHistory,
-  type Lang,
   type Turn,
 } from './rag-core';
+import { replyOptions } from './reply-language';
+import { useSystemModel } from './system';
 
 /** `page`: the page of a PDF document the answer drew on. */
 export type MessageSource = { n: number; itemId: string; path: string; title: string; page?: number };
@@ -237,16 +241,6 @@ const TOOL_PROMPT_TOKENS = 420;
 // What declaring search_map adds: its schema and the system prompt's line about it.
 const MAP_TOOL_TOKENS = 280;
 
-/** Language of the message; short ones ("ok", "gracias") follow the conversation. */
-function languageFor(question: string, history: Turn[]): Lang {
-  const ui = (i18n.language === 'es' ? 'es' : 'en') as Lang;
-  const earlier = history
-    .filter((t) => t.role === 'user')
-    .map((t) => t.content)
-    .join(' ');
-  return detectLanguage(question, earlier ? detectLanguage(earlier, ui) : ui);
-}
-
 function patchStreaming(patch: Partial<Streaming>) {
   const s = useChat.getState().streaming;
   if (s) useChat.setState({ streaming: { ...s, ...patch } });
@@ -322,12 +316,17 @@ function toTurns(messages: ChatMessage[]): Turn[] {
  */
 async function answer(sessionId: string, text: string, history: Turn[], forceSearch: boolean, replaces?: ChatMessage, spoken = false) {
   const st = useChat.getState();
-  const modelId = useSettings.getState().aiModelId;
+  const { aiModelId: modelId, aiReplyLanguage, language: ui } = useSettings.getState();
   const library = st.useLibrary && hasLibrary();
   const streaming: Streaming = { sessionId, messageId: uid(), text: '', phase: 'loading', loadProgress: 0, sources: [] };
   useChat.setState({ streaming });
 
-  const lang = languageFor(text, history);
+  const input = questionLanguage(text, history, ui);
+  const needsKeywords = input !== 'es' && input !== 'en';
+  const lang = needsKeywords ? ui : input;
+  const options = replyOptions(aiReplyLanguage, modelId, useSystemModel.getState().info?.languages);
+  const reply = options.resolve(input, ui);
+  const smallTalk = guessIntent(text, history) === 'chat';
   const health = isHealthQuestion(text);
   let answerText = '';
   let sources: MessageSource[] = [];
@@ -369,17 +368,18 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
   // Without health features (src/lib/health.ts) a health question gets a fixed answer, never the model's.
   const noHealth = !mapCard && !HEALTH_FEATURES && health;
   // A question with "Use my library" on but nothing installed to look in: no answer from memory.
-  const noLibrary = !mapCard && !noHealth && st.useLibrary && !library && guessIntent(text, history) === 'search';
+  const noLibrary = !mapCard && !noHealth && st.useLibrary && !library && !smallTalk;
   if (noHealth) {
-    answerText = noHealthAnswer(lang, emergencyNumber().number);
+    answerText = noHealthAnswer(reply, emergencyNumber().number);
     patchStreaming({ phase: 'generating', text: answerText });
   } else if (noLibrary) {
-    answerText = NO_LIBRARY_ANSWER[lang];
+    answerText = NO_LIBRARY_ANSWER[reply];
     patchStreaming({ phase: 'generating', text: answerText });
   }
   // A vital protocol (CPR, choking, bleeding, bleach doses…) is answered with the guide's card, word for word,
   // with or without a model: the 4B model's paraphrases put CPR on the side and halved the bleach.
-  const vital = !mapCard && !noHealth && !noLibrary && guessIntent(text, history) === 'search' ? vitalCard(guideIndex(lang), text, history) : null;
+  // Only the user's own words, never a generated search query, may select a standalone protocol.
+  const vital = !mapCard && !noHealth && !noLibrary && !smallTalk ? vitalCard(guideIndex(lang), text, history) : null;
   if (vital) {
     // The card is found at once, but a whole page appearing in an instant reads as a glitch: a short "searching
     // the guide" first, then the card, shown from its top (`reveal`).
@@ -400,6 +400,10 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
     if (!mapCard && !mapStopped && !noLibrary && !noHealth && !vital) await withEngine(modelId, async (engine) => {
       await engine.load((p) => patchStreaming({ loadProgress: p }));
       if (cancelled()) return;
+      if (!options.choices.includes(reply)) {
+        failed = 'language';
+        return;
+      }
 
       // Decide whether to search. With maps installed the model may also send a map question the parser missed to
       // the map (search_map, or the router's map fields): only alongside the library search, which already makes it
@@ -429,7 +433,8 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
       let queryEn: string | undefined;
       if (library) {
         if (forceSearch) mode = 'search';
-        else if (guessIntent(text, history) === 'chat') mode = 'chat';
+        else if (smallTalk) mode = 'chat';
+        else if (needsKeywords) mode = 'search';
         else if (engine.decides === 'tools') mode = 'tools';
         else if (engine.decides === 'router' && engine.route) {
           patchStreaming({ phase: 'thinking' });
@@ -445,7 +450,7 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
             query = d.query.trim() || undefined;
             // Apple's router often writes English keywords for a Spanish question (21 of 47): useless for the
             // Spanish archives, just right for the English guides.
-            if (query && lang === 'es' && languageEvidence(query) === 'en') queryEn = query;
+            if (query && input === 'es' && languageEvidence(query) === 'en') queryEn = query;
           } catch (e) {
             console.warn('[assistant] router failed, searching', e);
             mode = 'search';
@@ -454,14 +459,42 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
         } else mode = 'search';
       }
 
+      // The original question stays in the conversation. Only matching and ranking use the translated keywords.
+      const translate = mode === 'search' && needsKeywords;
+      const searchLang = translate ? keywordLanguage() : lang;
+      let lookup = translate ? literalTopic(text) : text;
+      if (lookup === undefined) {
+        patchStreaming({ phase: 'thinking' });
+        const { system, content } = keywordPrompt(text, history, searchLang);
+        const keywords = await engine.generate({
+          system,
+          messages: [{ role: 'user', content }],
+          temperature: 0,
+          maxTokens: 48,
+          onText: () => {},
+        });
+        if (cancelled() || keywords.stopped) return;
+        lookup = keywords.text.trim().split('\n')[0].trim() || text;
+        // A rephrasing request the original-language heuristic missed should stay in the conversation.
+        if (!forceSearch && guessIntent(lookup, history) === 'chat') mode = 'chat';
+      }
+      const lookupHealth = translate && isHealthQuestion(lookup);
+      if (!HEALTH_FEATURES && lookupHealth) {
+        answerText = noHealthAnswer(reply, emergencyNumber().number);
+        patchStreaming({ phase: 'generating', text: answerText });
+        return;
+      }
+
       // Token budget: system + history + sources + answer must fit the window.
       const answerTokens = engine.kind === 'system' ? SYSTEM_ANSWER_TOKENS : MAX_ANSWER_TOKENS;
-      let sys = systemPrompt(lang, mode === 'tools' ? 'tools' : mode === 'search' ? 'sources' : 'chat', { health, library, noHealth: !HEALTH_FEATURES });
+      const rules = { health: health || lookupHealth, library, noHealth: !HEALTH_FEATURES };
+      let sys = systemPrompt(reply, mode === 'search' ? 'sources' : mode, rules);
       const offerMap = mode === 'tools' && canMap;
       if (offerMap) sys = `${sys}\n${MAP_TOOL_RULE[lang]}`;
       const toolTokens = mode === 'tools' ? TOOL_PROMPT_TOKENS + (offerMap ? MAP_TOOL_TOKENS : 0) : 0;
       // With sources in the user turn the question goes in twice (once if long), with labels.
-      const questionTokens = estimateTokens(mode === 'search' ? ragMessageFrame(text, lang) : text);
+      let userTurn = replyTurn(text, input, reply);
+      const questionTokens = estimateTokens(mode === 'search' ? ragMessageFrame(text, reply) : userTurn);
       const free = engine.contextTokens - answerTokens - estimateTokens(sys) - questionTokens - toolTokens - 120;
       const historyBudget = tokensToChars(Math.max(0, Math.floor(free * 0.25)));
       const turns = trimHistory(history, historyBudget);
@@ -473,21 +506,20 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
         patchStreaming({ sources });
       };
 
-      let userTurn = text;
       if (mode === 'search') {
         patchStreaming({ phase: 'searching' });
-        const r = await retrieve(text, lang, contextBudget, { history, query, queryEn });
+        const r = await retrieve(lookup, searchLang, contextBudget, translate ? { translated: true } : { history, query, queryEn });
         keep(r);
         if (cancelled()) return;
         // Nothing in the library: say so, never an answer from the model's memory (NOT_FOUND_ANSWER).
         if (!sources.length && !r.overflow) {
-          answerText = NOT_FOUND_ANSWER[lang];
+          answerText = NOT_FOUND_ANSWER[reply];
           patchStreaming({ phase: 'generating', text: answerText });
           return;
         }
-        userTurn = r.noLibrary ? text : r.userMessage;
         // Without sources the citation rules would only confuse the model.
-        if (!sources.length) sys = systemPrompt(lang, 'chat', { health, library, noHealth: !HEALTH_FEATURES });
+        if (sources.length) userTurn = buildRagUserMessage(text, r.sources, reply);
+        else sys = systemPrompt(reply, 'chat', rules);
       }
       if (cancelled()) return;
 
@@ -496,8 +528,8 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
         const r = await retrieve(text, lang, contextBudget, { history, query: q || undefined, queryEn: en });
         keep(r);
         patchStreaming({ phase: 'generating' });
-        if (!r.sources.length && !r.overflow) return { final: NOT_FOUND_ANSWER[lang] };
-        return buildToolResult(r.sources, lang);
+        if (!r.sources.length && !r.overflow) return { final: NOT_FOUND_ANSWER[reply] };
+        return buildToolResult(r.sources, reply);
       };
       const tools: SearchTool[] = [];
       if (mode === 'tools') {
@@ -529,7 +561,7 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
         tools,
         onText: (raw) => {
           // An answer that only says "not found" and goes on from memory is cut there.
-          const t = guardNotFound(raw, lang);
+          const t = guardNotFound(raw, reply);
           answerText = t;
           const now = Date.now();
           // An empty text resets the bubble (a tool call replaced a preamble): never throttle it.
@@ -539,14 +571,14 @@ async function answer(sessionId: string, text: string, history: Turn[], forceSea
           }
         },
       });
-      answerText = guardNotFound(res.text, lang) || answerText;
+      answerText = guardNotFound(res.text, reply) || answerText;
       stopped = res.stopped;
     });
   } catch (e) {
     // No model ready: vital questions were answered above from the guide; anything else gets a fixed answer
     // pointing at the model banner, not an error.
     if (e instanceof EngineUnavailableError) {
-      answerText = NO_MODEL_ANSWER[lang];
+      answerText = NO_MODEL_ANSWER[reply];
       patchStreaming({ phase: 'generating', text: answerText });
     } else failed = errorFor(e);
   }

@@ -303,6 +303,10 @@ describe('answers and history', () => {
   test('stripThinking removes reasoning blocks, closed or not', () => {
     assert.equal(stripThinking('<think>hmm</think>\nHola'), 'Hola');
     assert.equal(stripThinking('<think>todavía pensando'), '');
+    assert.equal(stripThinking('Draft</think>\nОтвет [1].'), 'Ответ [1].');
+    assert.equal(stripThinking('Draft</thi'), 'Draft');
+    assert.equal(stripThinking('Draft</think>'), '');
+    assert.equal(stripThinking('2 < 3'), '2 < 3');
   });
 
   test('stripToolCalls removes a tool call written as text, closed or not', () => {

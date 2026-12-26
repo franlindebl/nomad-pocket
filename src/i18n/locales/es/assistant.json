@@ -105,6 +105,20 @@
     "earlier": "Anteriores",
     "answering": "Respondiendo…"
   },
+  "replyLanguage": {
+    "title": "Idioma de respuesta",
+    "auto": "Automático",
+    "autoHint": "Responde en el idioma de tu pregunta.",
+    "note": "Solo cambia las respuestas de la IA. Los mapas y las fichas de emergencia conservan su idioma.",
+    "unavailable": "Guardado para modelos compatibles: {{language}}.",
+    "de": "Deutsch",
+    "en": "English",
+    "es": "Español",
+    "fr": "Français",
+    "it": "Italiano",
+    "pt": "Português",
+    "ru": "Русский"
+  },
   "models": {
     "title": "Modelos",
     "device": "Tu dispositivo",

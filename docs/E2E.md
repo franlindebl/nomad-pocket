@@ -535,6 +535,7 @@ tags: [full, reader, seeded]     # suite, area, needs (seeded / network)
   | `marker-delete`, `region-delete`, `conversation-delete` | delete buttons in lists |
   | `composer-mic` | assistant composer: dictate / stop listening |
   | `assistant-new-chat` | assistant header: New chat (hidden on a fresh, empty chat) |
+  | `assistant-reply-language`, `reply-language-<code>` | Models: open the reply language sheet and choose `auto` or an available language (`de`, `en`, `es`, `fr`, `it`, `pt`, `ru`) |
   | `map-answer`, `map-answer-row`, `map-answer-locality` | assistant map answer: the card, a place row (opens it on the map), the town of "¿dónde estoy?" |
   | `map-answer-go`, `map-answer-go-first`, `map-answer-call` | map answer actions: a row's "Llévame", the main "Llévame a …" / "Cómo llegar", a row's call button |
   | `map-answer-emergency`, `map-answer-share`, `map-answer-sms`, `map-answer-open`, `map-answer-option`, `map-answer-maps` | call the emergency number, share / SMS the position, see on the map, a "which one?" option, download maps |
